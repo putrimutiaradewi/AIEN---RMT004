@@ -1,0 +1,89 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: retail_analytics
+      POSTGRES_USER: retail
+      POSTGRES_PASSWORD: retail
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retail -d retail_analytics"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - retail_postgres_data:/var/lib/postgresql/data
+
+  nl2sql-api:
+    build: .
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: retail_analytics
+      POSTGRES_USER: retail
+      POSTGRES_PASSWORD: retail
+      ANALYTICS_DB_TARGET: local
+      LOCAL_POSTGRES_HOST: postgres
+      LOCAL_POSTGRES_PORT: 5432
+      LOCAL_POSTGRES_DB: retail_analytics
+      LOCAL_POSTGRES_USER: retail
+      LOCAL_POSTGRES_PASSWORD: retail
+      NL2SQL_PROVIDER: mock
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./:/app
+
+  analytics-ui:
+    build: .
+    environment:
+      ENGINE_URL: http://nl2sql-api:8000
+    command: ["streamlit", "run", "ui/app.py", "--server.address", "0.0.0.0", "--server.port", "8501"]
+    ports:
+      - "8501:8501"
+    depends_on:
+      - nl2sql-api
+    volumes:
+      - ./:/app
+
+  # Airflow UI: http://localhost:8080  (user: admin)
+  # Password: docker compose exec airflow cat /opt/airflow-home/standalone_admin_password.txt
+  # DAG id: omnichannel_retail_p1m1
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    container_name: omnichannel-retail-airflow
+    restart: unless-stopped
+    user: "50000:0"
+    environment:
+      AIRFLOW_HOME: /opt/airflow-home
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
+      PYTHONPATH: /opt/airflow/project
+      ANALYTICS_DB_TARGET: local
+      LOCAL_DATABASE_URL: ""
+      LOCAL_POSTGRES_HOST: postgres
+      LOCAL_POSTGRES_PORT: "5432"
+      LOCAL_POSTGRES_DB: retail_analytics
+      LOCAL_POSTGRES_USER: retail
+      LOCAL_POSTGRES_PASSWORD: retail
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./:/opt/airflow/project
+      - airflow_home:/opt/airflow-home
+    command: standalone
+
+volumes:
+  retail_postgres_data:
+  airflow_home:
